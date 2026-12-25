@@ -118,6 +118,8 @@ let bubbles=[];
 let depth=0,best=Number(localStorage.getItem("spellionBest"))||0;
 let round=0,word="",busy=false,started=false;
 let targetY=1;
+let wordMistakes=0,diveAnimating=false,diveStartedAt=0,diveFromDepth=0;
+const diveDuration=1700;
 const recordedAudio = new Audio("audio/legacy-voice.mp3");
 recordedAudio.preload = "auto";
 const audioWordOrder = [
@@ -276,7 +278,16 @@ function animate2D(){
  if(!oceanCtx)return;
  const w=innerWidth,h=innerHeight,t=performance.now()/1000;
  const ctx=oceanCtx;
- const depthOffset=depth*1.8;
+ let diveProgress=1;
+ if(diveAnimating){
+  diveProgress=Math.min(1,(performance.now()-diveStartedAt)/diveDuration);
+  if(diveProgress>=1)diveAnimating=false;
+ }
+ const animatedDepth=diveAnimating
+  ? diveFromDepth+(depth-diveFromDepth)*diveProgress
+  : depth;
+ const depthOffset=animatedDepth*1.8;
+ $("depth").textContent=Math.floor(animatedDepth)+"m";
  const gradient=ctx.createLinearGradient(0,0,0,h);
  gradient.addColorStop(0,"#073b59");
  gradient.addColorStop(.48,"#07516c");
@@ -322,8 +333,16 @@ function animate2D(){
  }
  ctx.globalAlpha=1;
  // Small friendly krill mascot, centered above the quiz panel
- const fishY=Math.max(105,h*.37)+Math.sin(t*2)*5;
+ const fishY=Math.max(105,h*.37)+Math.sin(t*2)*5-(diveAnimating?diveProgress*52:0);
  pixelFish(ctx,w*.5,fishY,2.1);
+ if(diveAnimating){
+  ctx.fillStyle="#d5f8ff";
+  ctx.font="bold 18px monospace";
+  ctx.textAlign="center";
+  ctx.globalAlpha=1-diveProgress*.45;
+  ctx.fillText("DIVING DEEPER...",w*.5,fishY+67);
+  ctx.globalAlpha=1;
+ }
  ctx.fillStyle="#b8f4ff";
  ctx.font="bold 11px monospace";
  ctx.textAlign="center";
@@ -366,6 +385,7 @@ function nextWord(){
  const level=Math.min(4,Math.floor(round/6));
  word=levels[level][round%6];
  busy=false;
+ wordMistakes=0;
 
  $("difficulty").textContent=names[level];
  $("round").textContent=round+1;
@@ -390,34 +410,29 @@ function submit(){
   return;
  }
 
- let mistakes=0;
- for(let i=0;i<Math.max(answer.length,word.length);i++){
-  if(answer[i]!==word[i])mistakes++;
+ if(answer!==word){
+  wordMistakes++;
+  $("mistakes").textContent=wordMistakes+" mistake"+(wordMistakes===1?"":"s");
+  $("feedback").textContent="Not quite! Try spelling it again.";
+  $("wordInput").select();
+  return;
  }
 
- const earned=mistakes===0?100:mistakes===1?65:mistakes===2?30:0;
+ busy=true;
+ $("wordInput").disabled=true;
+ $("submit").disabled=true;
+ $("feedback").textContent="PERFECT! +100m! DIVING...";
+ $("progressFill").style.width="100%";
 
- depth+=earned;
+ diveFromDepth=depth;
+ depth+=100;
+ diveStartedAt=performance.now();
+ diveAnimating=true;
  targetY=1-depth*.12;
  updateDepth();
 
- $("mistakes").textContent=mistakes+" mistakes";
- $("progressFill").style.width=earned+"%";
-
- if(mistakes===0){
-  $("feedback").textContent="PERFECT! +100m!";
-  
- }else{
-  $("feedback").textContent=mistakes+" mistakes! +"+earned+" meters!";
-  
- }
-
- $("wordInput").disabled=true;
- $("submit").disabled=true;
- busy=true;
  round++;
-
- setTimeout(nextWord,1700);
+ setTimeout(nextWord,diveDuration+150);
 }
 
 function finishGame(){
