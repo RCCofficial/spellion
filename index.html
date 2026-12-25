@@ -8,7 +8,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#001629;color:white;font-family:Arial,sans-serif;overflow:hidden}
-canvas{display:block}
+#oceanCanvas{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0;image-rendering:pixelated}
 #hud{position:fixed;inset:0;pointer-events:none;z-index:2}
 #logo{position:absolute;top:15px;left:15px;font-size:22px;font-weight:900;text-shadow:0 2px 8px #001}
 #depthBox{position:absolute;top:13px;right:13px;background:#001a30c9;padding:9px 15px;border:1px solid #67dfff66;border-radius:12px;text-align:center}
@@ -55,6 +55,7 @@ select{width:100%;padding:10px;border-radius:9px;background:#e9faff;color:#00223
 </head>
 <body>
 
+<canvas id="oceanCanvas" aria-hidden="true"></canvas>
 <div id="hud">
  <div id="logo">🌊 SPELLION.IO</div>
  <div id="depthBox"><small>YOUR DEPTH</small><span id="depth">0m</span></div>
@@ -96,7 +97,6 @@ select{width:100%;padding:10px;border-radius:9px;background:#e9faff;color:#00223
  </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
 (()=>{
 "use strict";
@@ -113,8 +113,7 @@ const levels=[
 
 const names=["EASY","MEDIUM","HARD","EXTREME","INSANE"];
 
-let scene,camera,renderer,diver;
-let clock=new THREE.Clock();
+let oceanCanvas,oceanCtx,animationFrame=0;
 let bubbles=[];
 let depth=0,best=Number(localStorage.getItem("spellionBest"))||0;
 let round=0,word="",busy=false,started=false;
@@ -234,157 +233,101 @@ function speakFallback(){
  utterance.volume=1;
  speechSynthesis.speak(utterance);
 }
-function init3D(){
- if(scene)return;
-
- scene=new THREE.Scene();
- scene.background=new THREE.Color(0x146487);
- scene.fog=new THREE.FogExp2(0x07344d,.012);
-
- camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,1000);
- camera.position.set(0,3,8);
-
- renderer=new THREE.WebGLRenderer({antialias:true});
- renderer.setSize(innerWidth,innerHeight);
- renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
- renderer.outputColorSpace=THREE.SRGBColorSpace;
- document.body.prepend(renderer.domElement);
-
- scene.add(new THREE.HemisphereLight(0xa8eaff,0x09283d,2));
-
- const sun=new THREE.DirectionalLight(0xbdefff,2);
- sun.position.set(-8,15,8);
- scene.add(sun);
-
- makeWorld();
- makeDiver();
- animate();
+function init2D(){
+ if(oceanCanvas)return;
+ oceanCanvas=$("oceanCanvas");
+ oceanCtx=oceanCanvas.getContext("2d");
+ resizeOcean();
+ for(let i=0;i<55;i++){
+  bubbles.push({x:Math.random(),y:Math.random(),size:2+Math.random()*4,speed:.00025+Math.random()*.00055});
+ }
+ animate2D();
 }
 
-function makeWorld(){
- const floor=new THREE.Mesh(
-  new THREE.PlaneGeometry(200,200),
-  new THREE.MeshStandardMaterial({color:0x16454b})
- );
- floor.rotation.x=-Math.PI/2;
- floor.position.y=-35;
- scene.add(floor);
-
- const grid=new THREE.GridHelper(200,45,0x31646d,0x214a59);
- grid.position.y=-34.9;
- scene.add(grid);
-
- const surface=new THREE.Mesh(
-  new THREE.PlaneGeometry(200,200),
-  new THREE.MeshStandardMaterial({
-   color:0x45c4e8,transparent:true,opacity:.2,
-   side:THREE.DoubleSide
-  })
- );
- surface.rotation.x=-Math.PI/2;
- surface.position.y=2;
- scene.add(surface);
-
- const rockMat=new THREE.MeshStandardMaterial({color:0x345c61});
- for(let i=0;i<65;i++){
-  const rock=new THREE.Mesh(
-   new THREE.DodecahedronGeometry(.5+Math.random()*1.1,1),rockMat
-  );
-  rock.position.set((Math.random()-.5)*90,-34+Math.random()*1.5,(Math.random()-.5)*90);
-  rock.scale.y=1+Math.random()*4;
-  scene.add(rock);
- }
-
- const plantMat=new THREE.MeshStandardMaterial({color:0x22936f});
- for(let i=0;i<75;i++){
-  const plant=new THREE.Group();
-  for(let j=0;j<3;j++){
-   const leaf=new THREE.Mesh(new THREE.ConeGeometry(.13,2+Math.random()*2,7),plantMat);
-   leaf.position.set((j-1)*.22,1,0);
-   plant.add(leaf);
-  }
-  plant.position.set((Math.random()-.5)*90,-35,(Math.random()-.5)*90);
-  scene.add(plant);
- }
-
- const bubbleMat=new THREE.MeshBasicMaterial({
-  color:0xb5efff,transparent:true,opacity:.7
- });
-
- for(let i=0;i<100;i++){
-  const bubble=new THREE.Mesh(
-   new THREE.SphereGeometry(.035+Math.random()*.07,8,8),bubbleMat
-  );
-  bubble.position.set((Math.random()-.5)*35,-30+Math.random()*40,(Math.random()-.5)*35);
-  scene.add(bubble);
-  bubbles.push(bubble);
- }
+function resizeOcean(){
+ if(!oceanCanvas||!oceanCtx)return;
+ const dpr=Math.min(window.devicePixelRatio||1,2);
+ oceanCanvas.width=Math.floor(innerWidth*dpr);
+ oceanCanvas.height=Math.floor(innerHeight*dpr);
+ oceanCtx.setTransform(dpr,0,0,dpr,0,0);
 }
 
-function makeDiver(){
- diver=new THREE.Group();
-
- const blue=new THREE.MeshStandardMaterial({color:0x1687b9});
- const dark=new THREE.MeshStandardMaterial({color:0x092c42});
- const glass=new THREE.MeshStandardMaterial({color:0x83e9ff,metalness:.3,roughness:.15});
-
- const body=new THREE.Mesh(new THREE.CapsuleGeometry(.38,.8,5,12),blue);
- diver.add(body);
-
- const head=new THREE.Mesh(new THREE.SphereGeometry(.32,20,16),dark);
- head.position.y=.8;
- diver.add(head);
-
- const mask=new THREE.Mesh(new THREE.SphereGeometry(.21,20,16),glass);
- mask.scale.set(1,.65,.4);
- mask.position.set(0,.83,.27);
- diver.add(mask);
-
- const tank=new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.9,16),dark);
- tank.position.set(0,0,-.43);
- diver.add(tank);
-
- for(const side of [-1,1]){
-  const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.11,.57,4,8),blue);
-  arm.position.set(side*.44,-.08,0);
-  arm.rotation.z=side*.3;
-  diver.add(arm);
-
-  const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.57,4,8),dark);
-  leg.position.set(side*.17,-.84,0);
-  diver.add(leg);
- }
-
- diver.position.set(0,1,0);
- scene.add(diver);
+function pixelFish(ctx,x,y,scale){
+ ctx.save();
+ ctx.translate(Math.round(x),Math.round(y));
+ ctx.scale(scale,scale);
+ ctx.fillStyle="#ffb45c";
+ ctx.fillRect(-17,-8,25,16);
+ ctx.fillRect(-22,-4,5,8);
+ ctx.fillStyle="#f18a4d";
+ ctx.fillRect(4,-12,7,5);
+ ctx.fillRect(4,7,7,5);
+ ctx.fillStyle="#ffe0a2";
+ ctx.fillRect(-11,-4,5,4);
+ ctx.fillStyle="#102b42";
+ ctx.fillRect(2,-4,3,3);
+ ctx.fillStyle="#f18a4d";
+ ctx.fillRect(8,-3,9,6);
+ ctx.restore();
 }
 
-function animate(){
- requestAnimationFrame(animate);
- if(!renderer)return;
- const dt=Math.min(clock.getDelta(),.05);
- const t=clock.elapsedTime;
+function animate2D(){
+ animationFrame=requestAnimationFrame(animate2D);
+ if(!oceanCtx)return;
+ const w=innerWidth,h=innerHeight,t=performance.now()/1000;
+ const ctx=oceanCtx;
+ const depthOffset=depth*1.8;
+ const gradient=ctx.createLinearGradient(0,0,0,h);
+ gradient.addColorStop(0,"#073b59");
+ gradient.addColorStop(.48,"#07516c");
+ gradient.addColorStop(1,"#031d35");
+ ctx.fillStyle=gradient;
+ ctx.fillRect(0,0,w,h);
 
- if(diver){
-  diver.position.y+=(targetY-diver.position.y)*Math.min(1,dt*1.4);
-  diver.rotation.z=Math.sin(t*1.2)*.025;
-
-  for(const bubble of bubbles){
-   bubble.position.y+=dt*.8;
-   if(bubble.position.y>diver.position.y+12){
-    bubble.position.y=diver.position.y-28;
-    bubble.position.x=(Math.random()-.5)*30;
-   }
-  }
-
-  camera.position.lerp(
-   new THREE.Vector3(diver.position.x,diver.position.y+2.2,diver.position.z+7),
-   .07
-  );
-  camera.lookAt(diver.position.x,diver.position.y,diver.position.z);
+ // Pixel-like distant light and underwater layers
+ ctx.globalAlpha=.16;
+ for(let i=0;i<9;i++){
+  const x=(i*137+Math.sin(t*.2+i)*24)%w;
+  ctx.fillStyle=i%2?"#55d9e8":"#a4efff";
+  ctx.fillRect(x,0,18,h*.7);
  }
-
- renderer.render(scene,camera);
+ ctx.globalAlpha=1;
+ for(let band=0;band<7;band++){
+  const y=((band*105+depthOffset*.34)%(h+105))-65;
+  ctx.fillStyle=band%2?"#0a6680":"#0a5b78";
+  ctx.globalAlpha=.2;
+  ctx.fillRect(0,y,w,3);
+  ctx.globalAlpha=1;
+ }
+ // Pixel sea plants along the bottom edge
+ for(let i=0;i<Math.ceil(w/42)+2;i++){
+  const x=i*42-((depthOffset*.12)%42);
+  const base=h-24;
+  ctx.fillStyle="#126d68";
+  ctx.fillRect(x+8,base-25-(i%3)*9,7,28+(i%3)*9);
+  ctx.fillStyle="#1a9b79";
+  ctx.fillRect(x+1,base-35-(i%4)*7,8,13);
+  ctx.fillRect(x+15,base-43-(i%3)*8,8,17);
+ }
+ ctx.fillStyle="#092e45";
+ ctx.fillRect(0,h-17,w,17);
+ // Floating pixel bubbles
+ for(const bubble of bubbles){
+  bubble.y-=bubble.speed*60;
+  if(bubble.y<-.03){bubble.y=1.03;bubble.x=Math.random();}
+  const x=bubble.x*w,y=bubble.y*h;
+  ctx.fillStyle="#a8efff";
+  ctx.globalAlpha=.42;
+  ctx.fillRect(Math.round(x),Math.round(y),bubble.size,bubble.size);
+ }
+ ctx.globalAlpha=1;
+ // Small friendly krill mascot, centered above the quiz panel
+ const fishY=Math.max(105,h*.37)+Math.sin(t*2)*5;
+ pixelFish(ctx,w*.5,fishY,2.1);
+ ctx.fillStyle="#b8f4ff";
+ ctx.font="bold 11px monospace";
+ ctx.textAlign="center";
+ ctx.fillText("SPELLION SEA",w*.5,fishY+36);
 }
 
 function updateDepth(){
@@ -397,7 +340,7 @@ function updateDepth(){
 }
 
 function startGame(){
- if(!scene)init3D();
+ if(!oceanCanvas)init2D();
  recordedAudio.pause();
 
  depth=0;
@@ -405,7 +348,6 @@ function startGame(){
  busy=false;
  started=true;
  targetY=1;
- diver.position.y=1;
  updateDepth();
 
  $("round").textContent="1";
@@ -502,10 +444,7 @@ $("wordInput").addEventListener("keydown",e=>{
 });
 
 window.addEventListener("resize",()=>{
- if(!camera||!renderer)return;
- camera.aspect=innerWidth/innerHeight;
- camera.updateProjectionMatrix();
- renderer.setSize(innerWidth,innerHeight);
+ resizeOcean();
 });
 
 })();
