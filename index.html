@@ -104,11 +104,11 @@ select{width:100%;padding:10px;border-radius:9px;background:#e9faff;color:#00223
 const $=id=>document.getElementById(id);
 
 const levels=[
-["cat","sun","fish","tree","jump","green"],
-["planet","garden","journey","picture","blanket","thunder"],
+["cat","window","journey","picture","blanket","thunder"],
 ["adventure","necessary","knowledge","calendar","separate","beautiful"],
-["environment","architecture","extraordinary","consequence","responsibility","misunderstanding"],
-["accommodation","entrepreneur","conscientious","unprecedented","rhythmically","idiosyncrasy"]
+["approximate","architecture","extraordinary","consequence","responsibility","misunderstanding"],
+["supercalifragilisticexpialidocious","accommodation","entrepreneur","conscientious","unprecedented","rhythmically"],
+["idiosyncrasy","sesquipedalian","rendezvous","hypothesis","parenthesis","diagnosis"]
 ];
 
 const names=["EASY","MEDIUM","HARD","EXTREME","INSANE"];
@@ -120,38 +120,99 @@ let depth=0,best=Number(localStorage.getItem("spellionBest"))||0;
 let round=0,word="",busy=false,started=false;
 let targetY=1;
 const recordedAudio = new Audio("audio/legacy-voice.mp3");
-const recordedClips = [[0, 2.001], [4.846, 5.98], [8.511, 9.514], [10.679, 11.397], [13.044, 14.683], [16.079, 17.013], [17.224, 17.962], [19.124, 20.199], [21.61, 22.537], [25.033, 25.959], [26.772, 28.267], [28.437, 29.085], [30.473, 32.373], [32.92, 33.996], [53.388, 54.534], [55.668, 56.769], [56.85, 57.669], [58.994, 59.813], [60.01, 61.089], [62.729, 63.752], [80.029, 80.792], [81.384, 82.195], [84.51, 86.127], [87.55, 88.495], [88.586, 89.407], [90.331, 91.176], [91.506, 92.261], [94.15, 94.764], [106.527, 107.589], [109.204, 109.833]];
+const audioWordOrder = [
+ "cat","window","journey","beautiful",
+ "adventure","knowledge","approximate",
+ "supercalifragilisticexpialidocious"
+];
+let recordedSegments = [];
+let audioStopHandler = null;
 let currentClip = 0;
-const wordAudioFiles = {
- cat: "cat.mp3",
- window: "window.mp3",
- journey: "journey.mp3",
- beautiful: "beautiful.mp3",
- adventure: "adventure.mp3",
- knowledge: "knowledge.mp3",
- approximate: "approximate.mp3",
- supercalifragilisticexpialidocious: "supercalifragilisticexpialidocious.mp3"
-};
-function speak() {
- const wordFile = wordAudioFiles[word];
- if (wordFile) {
-   recordedAudio.pause();
-   const wordAudio = new Audio("audio/" + wordFile);
-   wordAudio.play().catch(()=>{});
-   return;
- }
- const clip = recordedClips[currentClip % recordedClips.length];
- if (!clip) return;
- recordedAudio.pause();
- recordedAudio.currentTime = clip[0];
- recordedAudio.play().catch(()=>{});
- const stopAt = () => {
-   if (recordedAudio.currentTime >= clip[1]) {
-     recordedAudio.pause();
-     recordedAudio.removeEventListener("timeupdate", stopAt);
+
+async function loadRecordedSegments(){
+ try{
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if(!AudioContextClass) return;
+  const context = new AudioContextClass();
+  const response = await fetch("audio/legacy-voice.mp3");
+  if(!response.ok) throw new Error("Audio file could not be loaded.");
+  const buffer = await response.arrayBuffer();
+  const decoded = await context.decodeAudioData(buffer.slice(0));
+  const samples = decoded.getChannelData(0);
+  const frameSize = Math.max(1, Math.floor(decoded.sampleRate * 0.02));
+  const levels = [];
+  let maxLevel = 0;
+  for(let i=0;i<samples.length;i+=frameSize){
+   let sum=0, count=Math.min(frameSize,samples.length-i);
+   for(let j=0;j<count;j++) sum += samples[i+j]*samples[i+j];
+   const rms=Math.sqrt(sum/count);
+   levels.push(rms);
+   if(rms>maxLevel) maxLevel=rms;
+  }
+  const threshold=Math.max(0.004, maxLevel*0.07);
+  const raw=[];
+  let begin=-1,last=-1;
+  for(let i=0;i<levels.length;i++){
+   if(levels[i]>=threshold){
+    if(begin<0) begin=i;
+    last=i;
+   }else if(begin>=0 && i-last>32){
+    raw.push([begin*0.02, (last+1)*0.02]);
+    begin=-1;
    }
- };
- recordedAudio.addEventListener("timeupdate", stopAt);
+  }
+  if(begin>=0) raw.push([begin*0.02,(last+1)*0.02]);
+  const merged=[];
+  for(const segment of raw){
+   const previous=merged[merged.length-1];
+   if(previous && segment[0]-previous[1]<0.65) previous[1]=segment[1];
+   else merged.push(segment.slice());
+  }
+  recordedSegments=merged
+   .filter(s=>s[1]-s[0]>=0.25)
+   .slice(0,audioWordOrder.length)
+   .map(s=>[Math.max(0,s[0]-0.08),Math.min(decoded.duration,s[1]+0.12)]);
+  await context.close();
+ }catch(error){
+  console.warn("Recorded word audio unavailable:",error);
+ }
+}
+
+loadRecordedSegments();
+
+const wordAudioIndex = Object.fromEntries(audioWordOrder.map((w,i)=>[w,i]));
+
+function speak(){
+ const clipIndex=wordAudioIndex[word];
+ const clip=clipIndex===undefined?null:recordedSegments[clipIndex];
+ if(clip){
+  if("speechSynthesis" in window) speechSynthesis.cancel();
+  recordedAudio.pause();
+  if(audioStopHandler) recordedAudio.removeEventListener("timeupdate",audioStopHandler);
+  recordedAudio.currentTime=clip[0];
+  audioStopHandler=()=>{
+   if(recordedAudio.currentTime>=clip[1]){
+    recordedAudio.pause();
+    recordedAudio.removeEventListener("timeupdate",audioStopHandler);
+    audioStopHandler=null;
+   }
+  };
+  recordedAudio.addEventListener("timeupdate",audioStopHandler);
+  recordedAudio.play().catch(()=>speakFallback());
+  return;
+ }
+ speakFallback();
+}
+
+function speakFallback(){
+ if(!("speechSynthesis" in window)) return;
+ speechSynthesis.cancel();
+ const utterance=new SpeechSynthesisUtterance(word);
+ utterance.lang="en-US";
+ utterance.rate=0.94;
+ utterance.pitch=1.06;
+ utterance.volume=1;
+ speechSynthesis.speak(utterance);
 }
 function init3D(){
  if(scene)return;
