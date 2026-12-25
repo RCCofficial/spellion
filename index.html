@@ -1,0 +1,433 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Spellion.io</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#001629;color:white;font-family:Arial,sans-serif;overflow:hidden}
+canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:2}
+#logo{position:absolute;top:15px;left:15px;font-size:22px;font-weight:900;text-shadow:0 2px 8px #001}
+#depthBox{position:absolute;top:13px;right:13px;background:#001a30c9;padding:9px 15px;border:1px solid #67dfff66;border-radius:12px;text-align:center}
+#depthBox small{display:block;font-size:10px;color:#9deaff}
+#depth{font-size:25px;font-weight:bold}
+#bestBox{position:absolute;top:76px;right:13px;background:#001a30bb;padding:7px 11px;border-radius:9px;font-size:12px}
+#roundBox{position:absolute;top:76px;left:15px;background:#001a30bb;padding:7px 11px;border-radius:9px;font-size:12px}
+#gamePanel{
+ position:fixed;bottom:12px;left:50%;transform:translateX(-50%);
+ width:min(430px,94vw);z-index:4;
+ background:#042b45ed;border:1px solid #6ddfff77;
+ border-radius:17px;padding:12px 15px;
+ box-shadow:0 5px 25px #001a2d99;
+}
+#panelTop{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#aeeaff}
+#difficulty{font-weight:bold;color:#61dcff}
+#prompt{font-size:14px;margin:8px 0;text-align:center}
+#wordInput{width:100%;padding:12px;border:2px solid #66dfff;border-radius:10px;background:#e9faff;color:#00243b;font-size:19px;text-align:center;font-weight:bold;outline:none}
+#actions{display:flex;gap:8px;margin-top:8px}
+button{border:0;border-radius:9px;padding:11px;font-size:14px;font-weight:bold;cursor:pointer}
+#submit{flex:1;background:#3bd0f4;color:#002238}
+#hear{background:#155477;color:white;border:1px solid #69dfff66}
+#feedback{text-align:center;min-height:18px;font-size:12px;font-weight:bold;margin-top:7px}
+#progress{height:4px;background:#001b2b;border-radius:10px;margin-top:7px;overflow:hidden}
+#progressFill{height:100%;width:0;background:#53ddff;transition:width .3s}
+#menu,#gameOver{
+ position:fixed;inset:0;z-index:10;background:#001a30c9;
+ display:flex;align-items:center;justify-content:center;padding:20px;
+}
+.card{width:min(390px,95vw);background:#062d49;border:1px solid #72dfff77;border-radius:19px;padding:23px;text-align:center;box-shadow:0 12px 40px #0008}
+.card h1{font-size:34px;margin:4px}
+.card p{color:#b9eaff;line-height:1.5;font-size:14px}
+.primary{background:#3bd0f4;color:#002238;width:100%;margin-top:9px}
+.secondary{background:#154b69;color:white;width:100%;margin-top:9px}
+select{width:100%;padding:10px;border-radius:9px;background:#e9faff;color:#002238;margin-top:7px}
+.hidden{display:none!important}
+@media(max-height:560px){
+ #gamePanel{bottom:5px;padding:8px 12px}
+ #prompt{margin:4px}
+ #wordInput{padding:8px}
+ #actions button{padding:8px}
+}
+</style>
+</head>
+<body>
+
+<div id="hud">
+ <div id="logo">🌊 SPELLION.IO</div>
+ <div id="depthBox"><small>YOUR DEPTH</small><span id="depth">0m</span></div>
+ <div id="bestBox">BEST: <span id="best">0</span>m</div>
+ <div id="roundBox">ROUND <span id="round">1</span>/30</div>
+</div>
+
+<div id="gamePanel" class="hidden">
+ <div id="panelTop">
+  <span id="difficulty">EASY</span>
+  <span id="mistakes">0 mistakes</span>
+ </div>
+ <div id="prompt">Listen to the word!</div>
+ <input id="wordInput" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Spell the word...">
+ <div id="actions">
+  <button id="hear">🔊 REPEAT</button>
+  <button id="submit">SUBMIT ↗</button>
+ </div>
+ <div id="feedback"></div>
+ <div id="progress"><div id="progressFill"></div></div>
+</div>
+
+<div id="menu">
+ <div class="card">
+  <h1>🌊 SPELLION.IO</h1>
+  <p>Listen. Spell. Dive.</p>
+  <p>Spell correctly to reach incredible depths. Every six words, the challenge gets harder!</p>
+  <button class="primary" id="start">START DIVING</button>
+ </div>
+</div>
+
+<div id="gameOver" class="hidden">
+ <div class="card">
+  <h1>🏆 DIVE COMPLETE</h1>
+  <h2 id="finalDepth">0m</h2>
+  <p id="finalText"></p>
+  <button class="primary" id="restart">DIVE AGAIN</button>
+  <button class="secondary" id="back">MAIN MENU</button>
+ </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+(()=>{
+"use strict";
+
+const $=id=>document.getElementById(id);
+
+const levels=[
+["cat","sun","fish","tree","jump","green"],
+["planet","garden","journey","picture","blanket","thunder"],
+["adventure","necessary","knowledge","calendar","separate","beautiful"],
+["environment","architecture","extraordinary","consequence","responsibility","misunderstanding"],
+["accommodation","entrepreneur","conscientious","unprecedented","rhythmically","idiosyncrasy"]
+];
+
+const names=["EASY","MEDIUM","HARD","EXTREME","INSANE"];
+
+let scene,camera,renderer,diver;
+let clock=new THREE.Clock();
+let bubbles=[];
+let depth=0,best=Number(localStorage.getItem("spellionBest"))||0;
+let round=0,word="",busy=false,started=false;
+let targetY=1;
+const recordedAudio = new Audio("audio/legacy-voice.mp3");
+const recordedClips = [[0, 2.001], [4.846, 5.98], [8.511, 9.514], [10.679, 11.397], [13.044, 14.683], [16.079, 17.013], [17.224, 17.962], [19.124, 20.199], [21.61, 22.537], [25.033, 25.959], [26.772, 28.267], [28.437, 29.085], [30.473, 32.373], [32.92, 33.996], [53.388, 54.534], [55.668, 56.769], [56.85, 57.669], [58.994, 59.813], [60.01, 61.089], [62.729, 63.752], [80.029, 80.792], [81.384, 82.195], [84.51, 86.127], [87.55, 88.495], [88.586, 89.407], [90.331, 91.176], [91.506, 92.261], [94.15, 94.764], [106.527, 107.589], [109.204, 109.833]];
+let currentClip = 0;
+const wordAudioFiles = {
+ cat: "cat.mp3",
+ window: "window.mp3",
+ journey: "journey.mp3",
+ beautiful: "beautiful.mp3",
+ adventure: "adventure.mp3",
+ knowledge: "knowledge.mp3",
+ approximate: "approximate.mp3",
+ supercalifragilisticexpialidocious: "supercalifragilisticexpialidocious.mp3"
+};
+function speak() {
+ const wordFile = wordAudioFiles[word];
+ if (wordFile) {
+   recordedAudio.pause();
+   const wordAudio = new Audio("audio/" + wordFile);
+   wordAudio.play().catch(()=>{});
+   return;
+ }
+ const clip = recordedClips[currentClip % recordedClips.length];
+ if (!clip) return;
+ recordedAudio.pause();
+ recordedAudio.currentTime = clip[0];
+ recordedAudio.play().catch(()=>{});
+ const stopAt = () => {
+   if (recordedAudio.currentTime >= clip[1]) {
+     recordedAudio.pause();
+     recordedAudio.removeEventListener("timeupdate", stopAt);
+   }
+ };
+ recordedAudio.addEventListener("timeupdate", stopAt);
+}
+function init3D(){
+ if(scene)return;
+
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x146487);
+ scene.fog=new THREE.FogExp2(0x07344d,.012);
+
+ camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,1000);
+ camera.position.set(0,3,8);
+
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
+ renderer.outputColorSpace=THREE.SRGBColorSpace;
+ document.body.prepend(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xa8eaff,0x09283d,2));
+
+ const sun=new THREE.DirectionalLight(0xbdefff,2);
+ sun.position.set(-8,15,8);
+ scene.add(sun);
+
+ makeWorld();
+ makeDiver();
+ animate();
+}
+
+function makeWorld(){
+ const floor=new THREE.Mesh(
+  new THREE.PlaneGeometry(200,200),
+  new THREE.MeshStandardMaterial({color:0x16454b})
+ );
+ floor.rotation.x=-Math.PI/2;
+ floor.position.y=-35;
+ scene.add(floor);
+
+ const grid=new THREE.GridHelper(200,45,0x31646d,0x214a59);
+ grid.position.y=-34.9;
+ scene.add(grid);
+
+ const surface=new THREE.Mesh(
+  new THREE.PlaneGeometry(200,200),
+  new THREE.MeshStandardMaterial({
+   color:0x45c4e8,transparent:true,opacity:.2,
+   side:THREE.DoubleSide
+  })
+ );
+ surface.rotation.x=-Math.PI/2;
+ surface.position.y=2;
+ scene.add(surface);
+
+ const rockMat=new THREE.MeshStandardMaterial({color:0x345c61});
+ for(let i=0;i<65;i++){
+  const rock=new THREE.Mesh(
+   new THREE.DodecahedronGeometry(.5+Math.random()*1.1,1),rockMat
+  );
+  rock.position.set((Math.random()-.5)*90,-34+Math.random()*1.5,(Math.random()-.5)*90);
+  rock.scale.y=1+Math.random()*4;
+  scene.add(rock);
+ }
+
+ const plantMat=new THREE.MeshStandardMaterial({color:0x22936f});
+ for(let i=0;i<75;i++){
+  const plant=new THREE.Group();
+  for(let j=0;j<3;j++){
+   const leaf=new THREE.Mesh(new THREE.ConeGeometry(.13,2+Math.random()*2,7),plantMat);
+   leaf.position.set((j-1)*.22,1,0);
+   plant.add(leaf);
+  }
+  plant.position.set((Math.random()-.5)*90,-35,(Math.random()-.5)*90);
+  scene.add(plant);
+ }
+
+ const bubbleMat=new THREE.MeshBasicMaterial({
+  color:0xb5efff,transparent:true,opacity:.7
+ });
+
+ for(let i=0;i<100;i++){
+  const bubble=new THREE.Mesh(
+   new THREE.SphereGeometry(.035+Math.random()*.07,8,8),bubbleMat
+  );
+  bubble.position.set((Math.random()-.5)*35,-30+Math.random()*40,(Math.random()-.5)*35);
+  scene.add(bubble);
+  bubbles.push(bubble);
+ }
+}
+
+function makeDiver(){
+ diver=new THREE.Group();
+
+ const blue=new THREE.MeshStandardMaterial({color:0x1687b9});
+ const dark=new THREE.MeshStandardMaterial({color:0x092c42});
+ const glass=new THREE.MeshStandardMaterial({color:0x83e9ff,metalness:.3,roughness:.15});
+
+ const body=new THREE.Mesh(new THREE.CapsuleGeometry(.38,.8,5,12),blue);
+ diver.add(body);
+
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.32,20,16),dark);
+ head.position.y=.8;
+ diver.add(head);
+
+ const mask=new THREE.Mesh(new THREE.SphereGeometry(.21,20,16),glass);
+ mask.scale.set(1,.65,.4);
+ mask.position.set(0,.83,.27);
+ diver.add(mask);
+
+ const tank=new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.9,16),dark);
+ tank.position.set(0,0,-.43);
+ diver.add(tank);
+
+ for(const side of [-1,1]){
+  const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.11,.57,4,8),blue);
+  arm.position.set(side*.44,-.08,0);
+  arm.rotation.z=side*.3;
+  diver.add(arm);
+
+  const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.57,4,8),dark);
+  leg.position.set(side*.17,-.84,0);
+  diver.add(leg);
+ }
+
+ diver.position.set(0,1,0);
+ scene.add(diver);
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+ if(!renderer)return;
+ const dt=Math.min(clock.getDelta(),.05);
+ const t=clock.elapsedTime;
+
+ if(diver){
+  diver.position.y+=(targetY-diver.position.y)*Math.min(1,dt*1.4);
+  diver.rotation.z=Math.sin(t*1.2)*.025;
+
+  for(const bubble of bubbles){
+   bubble.position.y+=dt*.8;
+   if(bubble.position.y>diver.position.y+12){
+    bubble.position.y=diver.position.y-28;
+    bubble.position.x=(Math.random()-.5)*30;
+   }
+  }
+
+  camera.position.lerp(
+   new THREE.Vector3(diver.position.x,diver.position.y+2.2,diver.position.z+7),
+   .07
+  );
+  camera.lookAt(diver.position.x,diver.position.y,diver.position.z);
+ }
+
+ renderer.render(scene,camera);
+}
+
+function updateDepth(){
+ $("depth").textContent=depth+"m";
+ if(depth>best){
+  best=depth;
+  localStorage.setItem("spellionBest",best);
+  $("best").textContent=best;
+ }
+}
+
+function startGame(){
+ if(!scene)init3D();
+ recordedAudio.pause();
+
+ depth=0;
+ round=0;
+ busy=false;
+ started=true;
+ targetY=1;
+ diver.position.y=1;
+ updateDepth();
+
+ $("round").textContent="1";
+ $("menu").classList.add("hidden");
+ $("gameOver").classList.add("hidden");
+ $("gamePanel").classList.remove("hidden");
+ nextWord();
+}
+
+function nextWord(){
+ if(round>=30){
+  finishGame();
+  return;
+ }
+
+ const level=Math.min(4,Math.floor(round/6));
+ word=levels[level][round%6];
+ busy=false;
+
+ $("difficulty").textContent=names[level];
+ $("round").textContent=round+1;
+ $("mistakes").textContent="0 mistakes";
+ $("feedback").textContent="";
+ $("prompt").textContent="Listen carefully!";
+ $("progressFill").style.width=((round%6)/6*100)+"%";
+ $("wordInput").value="";
+ $("wordInput").disabled=false;
+ $("submit").disabled=false;
+ $("wordInput").focus();
+
+ currentClip=round; setTimeout(()=>speak(),350);
+}
+
+function submit(){
+ if(!started||busy)return;
+
+ const answer=$("wordInput").value.trim().toLowerCase();
+ if(!answer){
+  $("feedback").textContent="Type something first!";
+  return;
+ }
+
+ let mistakes=0;
+ for(let i=0;i<Math.max(answer.length,word.length);i++){
+  if(answer[i]!==word[i])mistakes++;
+ }
+
+ const earned=mistakes===0?100:mistakes===1?65:mistakes===2?30:0;
+
+ depth+=earned;
+ targetY=1-depth*.12;
+ updateDepth();
+
+ $("mistakes").textContent=mistakes+" mistakes";
+ $("progressFill").style.width=earned+"%";
+
+ if(mistakes===0){
+  $("feedback").textContent="PERFECT! +100m!";
+  
+ }else{
+  $("feedback").textContent=mistakes+" mistakes! +"+earned+" meters!";
+  
+ }
+
+ $("wordInput").disabled=true;
+ $("submit").disabled=true;
+ busy=true;
+ round++;
+
+ setTimeout(nextWord,1700);
+}
+
+function finishGame(){
+ started=false;
+ recordedAudio.pause();
+ $("gamePanel").classList.add("hidden");
+ $("gameOver").classList.remove("hidden");
+ $("finalDepth").textContent=depth+"m";
+ $("finalText").textContent="You completed "+round+" words! Your best depth is "+best+"m.";
+ 
+}
+
+$("start").onclick=startGame;
+$("restart").onclick=startGame;
+$("back").onclick=()=>{
+ recordedAudio.pause();
+ $("gameOver").classList.add("hidden");
+ $("menu").classList.remove("hidden");
+};
+$("submit").onclick=submit;
+$("hear").onclick=()=>{currentClip=round; speak();};
+$("wordInput").addEventListener("keydown",e=>{
+ if(e.key==="Enter")submit();
+});
+
+window.addEventListener("resize",()=>{
+ if(!camera||!renderer)return;
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>
