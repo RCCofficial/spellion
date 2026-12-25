@@ -60,7 +60,7 @@ select{width:100%;padding:10px;border-radius:9px;background:#e9faff;color:#00223
  <div id="logo">🌊 SPELLION.IO</div>
  <div id="depthBox"><small>YOUR DEPTH</small><span id="depth">0m</span></div>
  <div id="bestBox">BEST: <span id="best">0</span>m</div>
- <div id="roundBox">ROUND <span id="round">1</span>/30</div>
+ <div id="roundBox">ROUND <span id="round">1</span>/8</div>
 </div>
 
 <div id="gamePanel" class="hidden">
@@ -82,7 +82,7 @@ select{width:100%;padding:10px;border-radius:9px;background:#e9faff;color:#00223
  <div class="card">
   <h1>🌊 SPELLION.IO</h1>
   <p>Listen. Spell. Dive.</p>
-  <p>Spell correctly to reach incredible depths. Every six words, the challenge gets harder!</p>
+  <p>Eight rounds. Listen to the recorded Tom voice, spell each word, and dive deeper!</p>
   <button class="primary" id="start">START DIVING</button>
  </div>
 </div>
@@ -200,7 +200,7 @@ async function speak(){
   await recordedSegmentsReady;
   const clip=recordedSegments[clipIndex];
   if(!clip){
-   $("prompt").textContent="Audio is loading. Tap REPEAT in a moment.";
+   $("prompt").textContent="Recorded Tom voice is unavailable. Tap REPEAT to try again.";
    return;
   }
   if("speechSynthesis" in window) speechSynthesis.cancel();
@@ -222,18 +222,7 @@ async function speak(){
   }
   return;
  }
- speakFallback();
-}
-
-function speakFallback(){
- if(!("speechSynthesis" in window)) return;
- speechSynthesis.cancel();
- const utterance=new SpeechSynthesisUtterance(word);
- utterance.lang="en-US";
- utterance.rate=0.94;
- utterance.pitch=1.06;
- utterance.volume=1;
- speechSynthesis.speak(utterance);
+ $("prompt").textContent="Recorded Tom voice is unavailable for this word.";
 }
 function init2D(){
  if(oceanCanvas)return;
@@ -397,13 +386,13 @@ function startGame(){
 }
 
 function nextWord(){
- if(round>=30){
+ if(round>=8){
   finishGame();
   return;
  }
 
- const level=Math.min(4,Math.floor(round/6));
- word=levels[level][round%6];
+ const level=Math.min(7,round);
+ word=audioWordOrder[round];
  busy=false;
  wordMistakes=0;
 
@@ -412,7 +401,7 @@ function nextWord(){
  $("mistakes").textContent="0 mistakes";
  $("feedback").textContent="";
  $("prompt").textContent="Listen carefully!";
- $("progressFill").style.width=((round%6)/6*100)+"%";
+ $("progressFill").style.width=(round/8*100)+"%";
  $("wordInput").value="";
  $("wordInput").disabled=false;
  $("submit").disabled=false;
@@ -442,7 +431,7 @@ function submit(){
  $("wordInput").disabled=true;
  $("submit").disabled=true;
  $("feedback").textContent="PERFECT! +100m! DIVING...";
- $("progressFill").style.width="100%";
+ $("progressFill").style.width=((round+1)/8*100)+"%";
 
  diveFromDepth=depth;
  depth+=100;
