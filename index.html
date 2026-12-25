@@ -120,6 +120,7 @@ let depth=0,best=Number(localStorage.getItem("spellionBest"))||0;
 let round=0,word="",busy=false,started=false;
 let targetY=1;
 const recordedAudio = new Audio("audio/legacy-voice.mp3");
+recordedAudio.preload = "auto";
 const audioWordOrder = [
  "cat","window","journey","beautiful",
  "adventure","knowledge","approximate",
@@ -139,7 +140,8 @@ async function loadRecordedSegments(){
   const buffer = await response.arrayBuffer();
   const decoded = await context.decodeAudioData(buffer.slice(0));
   const samples = decoded.getChannelData(0);
-  const frameSize = Math.max(1, Math.floor(decoded.sampleRate * 0.02));
+  const frameSeconds = 0.01;
+  const frameSize = Math.max(1, Math.floor(decoded.sampleRate * frameSeconds));
   const levels = [];
   let maxLevel = 0;
   for(let i=0;i<samples.length;i+=frameSize){
@@ -149,43 +151,57 @@ async function loadRecordedSegments(){
    levels.push(rms);
    if(rms>maxLevel) maxLevel=rms;
   }
-  const threshold=Math.max(0.004, maxLevel*0.07);
+  const threshold=Math.max(0.0025, maxLevel*0.035);
+  const silenceFrames=Math.round(0.22/frameSeconds);
   const raw=[];
-  let begin=-1,last=-1;
+  let begin=-1,lastVoice=-1;
   for(let i=0;i<levels.length;i++){
    if(levels[i]>=threshold){
     if(begin<0) begin=i;
-    last=i;
-   }else if(begin>=0 && i-last>32){
-    raw.push([begin*0.02, (last+1)*0.02]);
+    lastVoice=i;
+   }else if(begin>=0 && i-lastVoice>=silenceFrames){
+    raw.push([begin*frameSeconds,(lastVoice+1)*frameSeconds]);
     begin=-1;
    }
   }
-  if(begin>=0) raw.push([begin*0.02,(last+1)*0.02]);
+  if(begin>=0) raw.push([begin*frameSeconds,(lastVoice+1)*frameSeconds]);
+
   const merged=[];
   for(const segment of raw){
    const previous=merged[merged.length-1];
-   if(previous && segment[0]-previous[1]<0.65) previous[1]=segment[1];
+   if(previous && segment[0]-previous[1]<0.12) previous[1]=segment[1];
    else merged.push(segment.slice());
   }
-  recordedSegments=merged
-   .filter(s=>s[1]-s[0]>=0.25)
-   .slice(0,audioWordOrder.length)
-   .map(s=>[Math.max(0,s[0]-0.08),Math.min(decoded.duration,s[1]+0.12)]);
+
+  const usable=merged.filter(segment=>segment[1]-segment[0]>=0.18);
+  if(usable.length>=audioWordOrder.length){
+   recordedSegments=usable.slice(0,audioWordOrder.length).map(segment=>[
+    Math.max(0,segment[0]-0.32),
+    Math.min(decoded.duration,segment[1]+0.22)
+   ]);
+  }else{
+   console.warn("Not enough separate recorded word clips were detected:",usable.length);
+   recordedSegments=[];
+  }
   await context.close();
  }catch(error){
   console.warn("Recorded word audio unavailable:",error);
+  recordedSegments=[];
  }
 }
 
-loadRecordedSegments();
-
+const recordedSegmentsReady = loadRecordedSegments();
 const wordAudioIndex = Object.fromEntries(audioWordOrder.map((w,i)=>[w,i]));
 
-function speak(){
+async function speak(){
  const clipIndex=wordAudioIndex[word];
- const clip=clipIndex===undefined?null:recordedSegments[clipIndex];
- if(clip){
+ if(clipIndex!==undefined){
+  await recordedSegmentsReady;
+  const clip=recordedSegments[clipIndex];
+  if(!clip){
+   $("prompt").textContent="Audio is loading. Tap REPEAT in a moment.";
+   return;
+  }
   if("speechSynthesis" in window) speechSynthesis.cancel();
   recordedAudio.pause();
   if(audioStopHandler) recordedAudio.removeEventListener("timeupdate",audioStopHandler);
@@ -198,7 +214,11 @@ function speak(){
    }
   };
   recordedAudio.addEventListener("timeupdate",audioStopHandler);
-  recordedAudio.play().catch(()=>speakFallback());
+  try{
+   await recordedAudio.play();
+  }catch(error){
+   console.warn("Recorded audio could not play:",error);
+  }
   return;
  }
  speakFallback();
